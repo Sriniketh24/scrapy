@@ -109,8 +109,9 @@ class FTPDownloadHandler(BaseDownloadHandler):
             creator.connectTCP(parsed_url.hostname, parsed_url.port or 21)
         )
         filepath = unquote(parsed_url.path)
-        protocol = ReceivedDataProtocol(request.meta.get("ftp_local_filename"))
+        protocol: ReceivedDataProtocol | None = None
         try:
+            protocol = ReceivedDataProtocol(request.meta.get("ftp_local_filename"))
             await maybe_deferred_to_future(client.retrieveFile(filepath, protocol))
         except CommandFailed as e:
             message = str(e)
@@ -119,7 +120,12 @@ class FTPDownloadHandler(BaseDownloadHandler):
                 httpcode = self.CODE_MAPPING.get(ftpcode, self.CODE_MAPPING["default"])
                 return Response(url=request.url, status=httpcode, body=message.encode())
             raise
-        protocol.close()
+        finally:
+            if protocol is not None:
+                protocol.close()
+            if client.transport is not None:
+                client.transport.loseConnection()
+        assert protocol is not None  # always set on the success path
         headers = {"local filename": protocol.filename or b"", "size": protocol.size}
         body = protocol.filename or protocol.body.read()
         respcls = responsetypes.from_args(url=request.url, body=body)
